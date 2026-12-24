@@ -161,7 +161,7 @@ body {
     gap: 6px;
 }
 
-.diff-btn {
+.diff-btn, .theme-btn {
     flex: 1;
     min-width: 0;
     white-space: nowrap;
@@ -178,13 +178,36 @@ body {
     backdrop-filter: blur(5px);
 }
 
-.diff-btn:hover {
+.diff-btn:hover, .theme-btn:hover {
     background: rgba(255, 255, 255, 0.15);
 }
 
-.diff-btn.active {
+.diff-btn.active, .theme-btn.active {
     transform: none;
     box-shadow: 0 0 15px rgba(255, 255, 255, 0.3);
+}
+
+.theme-btn[data-theme="purple-grass"].active {
+    background: rgba(168, 85, 247, 0.35);
+    border-color: #c084fc;
+    color: #f3e8ff;
+}
+
+.theme-btn[data-theme="green-grass"].active {
+    background: rgba(34, 197, 94, 0.32);
+    border-color: #4ade80;
+    color: #dcfce7;
+}
+
+.theme-btn[data-theme="neon"].active {
+    background: rgba(0, 255, 136, 0.28);
+    border-color: #00ff88;
+    color: #00ff88;
+}
+
+#gameCanvas {
+    border-radius: 14px;
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
 }
 
 .diff-btn[data-diff="easy"].active {

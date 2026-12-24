@@ -32,9 +32,32 @@ class SoundManager {
     }
 
     playEat() {
-        this.playTone(523.25, 0.1, 'sine', 0.4);
-        setTimeout(() => this.playTone(659.25, 0.1, 'sine', 0.4), 50);
-        setTimeout(() => this.playTone(783.99, 0.15, 'sine', 0.4), 100);
+        this.playBite();
+        this.playTone(523.25, 0.09, 'sine', 0.25);
+        setTimeout(() => this.playTone(783.99, 0.12, 'sine', 0.25), 55);
+    }
+
+    playBite() {
+        if (!this.enabled || !this.audioContext) return;
+        const now = this.audioContext.currentTime;
+        const bufferSize = Math.floor(this.audioContext.sampleRate * 0.08);
+        const noiseBuffer = this.audioContext.createBuffer(1, bufferSize, this.audioContext.sampleRate);
+        const data = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+            data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.35));
+        }
+        const noise = this.audioContext.createBufferSource();
+        noise.buffer = noiseBuffer;
+        const filter = this.audioContext.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1100, now);
+        filter.frequency.exponentialRampToValueAtTime(340, now + 0.08);
+        filter.Q.value = 1.8;
+        const gain = this.audioContext.createGain();
+        gain.gain.setValueAtTime(0.32, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+        noise.connect(filter).connect(gain).connect(this.audioContext.destination);
+        noise.start(now);
     }
 
     playGameOver() {
@@ -184,24 +207,55 @@ const soundManager = new SoundManager();
 const musicManager = new MusicManager();
 
 let difficulty = 'normal';
-let gridSize = 20;
+const GRID_COUNT = 25;
+let gridSize = 30;
 let snake = [];
+let prevSnake = [];
 const FOODS = ['🍎','🍌','🍇','🍓','🍉','🍊','🍒','🍍','🥕','🌽','🍕','🍔','🍩','🧀'];
 let food = {};
 let direction = { x: 1, y: 0 };
-let nextDirection = { x: 1, y: 0 };
+let dirQueue = [];
 let score = 0;
 let level = 1;
 let foodsEaten = 0;
 let highScore = localStorage.getItem('snakeHighScore') || 0;
 let gameRunning = false;
 let paused = false;
-let gameLoop = null;
 let speed = 150;
+let lastTickTime = 0;
+let moveProgress = 1;
+let tongueElapsed = 0;
+const TONGUE_DURATION = 0.45;
 let currentMedal = null;
 let gameTime = 0;
 let gameTimer = null;
 let speedTimer = null;
+
+const SNAKE_THEMES = {
+    'purple-grass': {
+        grass: true,
+        headHighlight: '#d8b4fe',
+        shadowColor: '#3b0764',
+        startRgb: [168, 85, 247],
+        endRgb: [76, 29, 149]
+    },
+    'green-grass': {
+        grass: true,
+        headHighlight: '#a7f3d0',
+        shadowColor: '#052e16',
+        startRgb: [34, 197, 94],
+        endRgb: [20, 83, 45]
+    },
+    'neon': {
+        grass: false,
+        headHighlight: '#99f6e4',
+        shadowColor: '#064e3b',
+        startRgb: [0, 255, 136],
+        endRgb: [14, 165, 233]
+    }
+};
+let visualTheme = localStorage.getItem('snake-visual-theme') || 'purple-grass';
+if (!SNAKE_THEMES[visualTheme]) visualTheme = 'purple-grass';
 
 document.getElementById('highScore').textContent = highScore;
 
@@ -259,10 +313,66 @@ function renderRecords(diff) {
 
 loadRecords();
 
-// ==================== RESPONSIVIDADE ====================
-// O tabuleiro tem sempre 25x25 casas; o CSS escala o canvas para caber na área de jogo.
-canvas.width = 500;
-canvas.height = 500;
+// ==================== RESPONSIVIDADE E GRAMA OFFSCREEN ====================
+canvas.width = GRID_COUNT * gridSize;
+canvas.height = GRID_COUNT * gridSize;
+
+const grassCanvas = document.createElement('canvas');
+grassCanvas.width = canvas.width;
+grassCanvas.height = canvas.height;
+const gctx = grassCanvas.getContext('2d');
+
+function buildRealisticGrass() {
+    const baseGrad = gctx.createLinearGradient(0, 0, 0, grassCanvas.height);
+    baseGrad.addColorStop(0, '#5c9436');
+    baseGrad.addColorStop(0.5, '#4e822c');
+    baseGrad.addColorStop(1, '#416f23');
+    gctx.fillStyle = baseGrad;
+    gctx.fillRect(0, 0, grassCanvas.width, grassCanvas.height);
+
+    for (let i = 0; i < 260; i++) {
+        const x = Math.random() * grassCanvas.width;
+        const y = Math.random() * grassCanvas.height;
+        const r = 14 + Math.random() * 34;
+        const patchGrad = gctx.createRadialGradient(x, y, 2, x, y, r);
+        if (i % 2 === 0) {
+            patchGrad.addColorStop(0, 'rgba(126, 184, 66, 0.16)');
+            patchGrad.addColorStop(1, 'rgba(126, 184, 66, 0)');
+        } else {
+            patchGrad.addColorStop(0, 'rgba(32, 58, 16, 0.18)');
+            patchGrad.addColorStop(1, 'rgba(32, 58, 16, 0)');
+        }
+        gctx.fillStyle = patchGrad;
+        gctx.beginPath();
+        gctx.arc(x, y, r, 0, Math.PI * 2);
+        gctx.fill();
+    }
+
+    const tones = ['#6ba63e', '#598f31', '#79b848', '#477526'];
+    for (let i = 0; i < 1400; i++) {
+        const x = Math.random() * grassCanvas.width;
+        const y = Math.random() * grassCanvas.height;
+        const h = 5 + Math.random() * 9;
+        const lean = (Math.random() - 0.5) * 7;
+        gctx.strokeStyle = tones[i % tones.length];
+        gctx.lineWidth = 1.2 + Math.random() * 1.1;
+        gctx.lineCap = 'round';
+        gctx.beginPath();
+        gctx.moveTo(x, y);
+        gctx.quadraticCurveTo(x + lean * 0.5, y - h * 0.6, x + lean, y - h);
+        gctx.stroke();
+    }
+
+    const vignette = gctx.createRadialGradient(
+        grassCanvas.width / 2, grassCanvas.height / 2, grassCanvas.width * 0.35,
+        grassCanvas.width / 2, grassCanvas.height / 2, grassCanvas.width * 0.72
+    );
+    vignette.addColorStop(0, 'rgba(0,0,0,0)');
+    vignette.addColorStop(1, 'rgba(0,0,0,0.35)');
+    gctx.fillStyle = vignette;
+    gctx.fillRect(0, 0, grassCanvas.width, grassCanvas.height);
+}
+buildRealisticGrass();
 
 // ==================== TOAST ====================
 let toastTimeout = null;
@@ -340,7 +450,6 @@ function checkLevelUp() {
     // Aumentar velocidade no normal/difícil ao subir de nível
     if (difficulty !== 'easy' && speed > 60) {
         speed -= 10;
-        restartGameLoop();
     }
 
     soundManager.playLevelUp();
@@ -348,26 +457,26 @@ function checkLevelUp() {
 
 }
 
-function restartGameLoop() {
-    if (gameLoop) clearInterval(gameLoop);
-    gameLoop = setInterval(() => {
-        if (gameRunning) update();
-    }, speed);
-}
-
 // ==================== INICIALIZAR JOGO ====================
 function initGame() {
     const diff = DIFFICULTY[difficulty];
-    const gridCount = canvas.width / gridSize;
+    const cx = Math.floor(GRID_COUNT / 2);
+    const cy = Math.floor(GRID_COUNT / 2);
     snake = [
-        { x: Math.floor(gridCount / 2), y: Math.floor(gridCount / 2) }
+        { x: cx, y: cy },
+        { x: cx - 1, y: cy },
+        { x: cx - 2, y: cy }
     ];
+    prevSnake = snake.map(p => ({ ...p }));
     direction = { x: 1, y: 0 };
-    nextDirection = { x: 1, y: 0 };
+    dirQueue = [];
     score = 0;
     level = 1;
     foodsEaten = 0;
     speed = diff.speed;
+    lastTickTime = performance.now();
+    moveProgress = 1;
+    tongueElapsed = 0;
     gameTime = 0;
     currentMedal = null;
 
@@ -395,192 +504,211 @@ function spawnFood() {
 }
 
 // ==================== DESENHAR ====================
-function draw() {
-    // Fundo
-    ctx.fillStyle = '#0a0a15';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+function getThemeSegmentColor(theme, index, total) {
+    const t = total <= 1 ? 0 : index / (total - 1);
+    const r = Math.round(theme.startRgb[0] + (theme.endRgb[0] - theme.startRgb[0]) * t);
+    const g = Math.round(theme.startRgb[1] + (theme.endRgb[1] - theme.startRgb[1]) * t);
+    const b = Math.round(theme.startRgb[2] + (theme.endRgb[2] - theme.startRgb[2]) * t);
+    return `rgb(${r}, ${g}, ${b})`;
+}
 
-    // Grid sutil
-    ctx.strokeStyle = 'rgba(0, 255, 136, 0.05)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i <= canvas.width; i += gridSize) {
+function drawFoodItem(now) {
+    const pulse = 1 + Math.sin(now * 0.006) * 0.06;
+    const cx = (food.x + 0.5) * gridSize;
+    const cy = (food.y + 0.5) * gridSize;
+    const radius = gridSize * 0.37 * pulse;
+
+    // Sombra no chão
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(cx + 2, cy + radius * 0.85, radius * 0.9, radius * 0.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (food.icon === '🍎') {
+        const appleGrad = ctx.createRadialGradient(
+            cx - radius * 0.3, cy - radius * 0.3, radius * 0.1,
+            cx, cy, radius
+        );
+        appleGrad.addColorStop(0, '#ff5c5c');
+        appleGrad.addColorStop(0.65, '#dc2626');
+        appleGrad.addColorStop(1, '#7f1d1d');
+        ctx.fillStyle = appleGrad;
         ctx.beginPath();
-        ctx.moveTo(i, 0);
-        ctx.lineTo(i, canvas.height);
-        ctx.stroke();
+        ctx.arc(cx, cy + 2, radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
         ctx.beginPath();
-        ctx.moveTo(0, i);
-        ctx.lineTo(canvas.width, i);
+        ctx.ellipse(cx - radius * 0.32, cy - radius * 0.2, radius * 0.22, radius * 0.12, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#5c3a21';
+        ctx.lineWidth = Math.max(2, gridSize * 0.07);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - radius * 0.7);
+        ctx.quadraticCurveTo(cx + 2, cy - radius * 1.25, cx + 5, cy - radius * 1.3);
         ctx.stroke();
+
+        ctx.fillStyle = '#65a30d';
+        ctx.beginPath();
+        ctx.ellipse(cx + radius * 0.42, cy - radius * 1.05, radius * 0.34, radius * 0.16, -0.4, 0, Math.PI * 2);
+        ctx.fill();
+    } else {
+        const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, gridSize * 0.65);
+        glow.addColorStop(0, 'rgba(255, 255, 255, 0.25)');
+        glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, gridSize * 0.65, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.font = Math.round(gridSize * 0.85 * pulse) + 'px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fff';
+        ctx.fillText(food.icon, cx, cy + 1);
+    }
+}
+
+function draw(now = performance.now()) {
+    const theme = SNAKE_THEMES[visualTheme] || SNAKE_THEMES['purple-grass'];
+
+    if (theme.grass) {
+        ctx.drawImage(grassCanvas, 0, 0);
+    } else {
+        ctx.fillStyle = '#0a0a15';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = 'rgba(0, 255, 136, 0.05)';
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= canvas.width; i += gridSize) {
+            ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, canvas.height); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(canvas.width, i); ctx.stroke();
+        }
     }
 
-    // Comida
-    const foodX = food.x * gridSize;
-    const foodY = food.y * gridSize;
+    drawFoodItem(now);
 
-    const gradient = ctx.createRadialGradient(
-        foodX + gridSize / 2, foodY + gridSize / 2, 0,
-        foodX + gridSize / 2, foodY + gridSize / 2, gridSize
-    );
-    gradient.addColorStop(0, 'rgba(255, 255, 255, 0.25)');
-    gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(foodX - gridSize / 2, foodY - gridSize / 2, gridSize * 2, gridSize * 2);
+    if (snake.length === 0) return;
+    const t = (gameRunning && !paused) ? Math.min(1, moveProgress) : 1;
 
-    ctx.font = (gridSize - 2) + 'px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fff';
-    ctx.fillText(food.icon, foodX + gridSize / 2, foodY + gridSize / 2 + 1);
-
-    // Cobra
-    snake.forEach((segment, index) => {
-        const x = segment.x * gridSize;
-        const y = segment.y * gridSize;
-
-        const hue = 140 + (index * 2) % 40;
-        const saturation = 100 - (index * 2) % 30;
-        const lightness = 50 - (index * 1) % 20;
-
-        ctx.fillStyle = `hsl(${hue}, ${saturation}%, ${lightness}%)`;
-
-        if (index === 0) {
-            ctx.save();
-            ctx.translate(x + gridSize / 2, y + gridSize / 2);
-            ctx.rotate(Math.atan2(direction.y, direction.x)); // frente da cobra = eixo +x
-
-            // Língua bifurcada
-            ctx.strokeStyle = '#ff3b5c';
-            ctx.lineWidth = 1.6;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(9, 0); ctx.lineTo(14, 0);
-            ctx.moveTo(14, 0); ctx.lineTo(17, -2.5);
-            ctx.moveTo(14, 0); ctx.lineTo(17, 2.5);
-            ctx.stroke();
-
-            // Cabeça com degradê
-            const g = ctx.createRadialGradient(-2, -3, 1, 0, 0, 12);
-            g.addColorStop(0, '#7dffc0');
-            g.addColorStop(1, '#00d46e');
-            ctx.fillStyle = g;
-            ctx.beginPath();
-            ctx.roundRect(-gridSize / 2 + 0.5, -gridSize / 2 + 0.5, gridSize - 1, gridSize - 1, 8);
-            ctx.fill();
-
-            // Narinas
-            ctx.fillStyle = '#0a6b3d';
-            ctx.beginPath();
-            ctx.arc(7.5, -2, 0.9, 0, Math.PI * 2);
-            ctx.arc(7.5, 2, 0.9, 0, Math.PI * 2);
-            ctx.fill();
-
-            // Olhos grandes com pupila e brilho
-            for (const ey of [-5, 5]) {
-                ctx.fillStyle = '#fff';
-                ctx.beginPath();
-                ctx.arc(2.5, ey, 3.8, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = '#12202b';
-                ctx.beginPath();
-                ctx.arc(3.6, ey, 2, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = '#fff';
-                ctx.beginPath();
-                ctx.arc(4.2, ey - 0.8, 0.7, 0, Math.PI * 2);
-                ctx.fill();
-            }
-
-            // Bochechas rosadas
-            ctx.fillStyle = 'rgba(255, 105, 150, 0.45)';
-            ctx.beginPath();
-            ctx.arc(-4, -7, 1.8, 0, Math.PI * 2);
-            ctx.arc(-4, 7, 1.8, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.restore();
-        } else {
-            const isTail = index === snake.length - 1;
-            const t = index / Math.max(snake.length - 1, 1);   // 0 = perto da cabeça, 1 = ponta da cauda
-            const h = 150 - t * 25;                            // verde -> verde-azulado
-            const light = 46 - t * 12;
-            const inset = isTail ? 4 : 1.5;                    // cauda mais fina
-            const cx = x + gridSize / 2, cy = y + gridSize / 2;
-            const size = gridSize - inset * 2;
-
-            // Liga este segmento ao anterior para o corpo ficar contínuo
-            const prev = snake[index - 1];
-            if (Math.abs(prev.x - segment.x) + Math.abs(prev.y - segment.y) === 1) {
-                const mx = (prev.x - segment.x) * gridSize / 2;
-                const my = (prev.y - segment.y) * gridSize / 2;
-                ctx.fillStyle = `hsl(${h}, 75%, ${light - 6}%)`;
-                ctx.fillRect(cx + mx - size / 2, cy + my - size / 2, size, size);
-            }
-
-            // Corpo com degradê (mais claro em cima, escuro embaixo)
-            const grad = ctx.createLinearGradient(x, y, x + gridSize, y + gridSize);
-            grad.addColorStop(0, `hsl(${h}, 85%, ${light + 12}%)`);
-            grad.addColorStop(1, `hsl(${h}, 75%, ${light - 8}%)`);
-            ctx.fillStyle = grad;
-            ctx.beginPath();
-            ctx.roundRect(x + inset, y + inset, size, size, isTail ? 8 : 6);
-            ctx.fill();
-
-            // Escamas: losango alternado em cada segmento
-            if (!isTail) {
-                ctx.fillStyle = index % 2 === 0 ? 'rgba(0, 60, 40, 0.35)' : 'rgba(255, 235, 120, 0.45)';
-                ctx.beginPath();
-                ctx.moveTo(cx, cy - 4.5);
-                ctx.lineTo(cx + 4.5, cy);
-                ctx.lineTo(cx, cy + 4.5);
-                ctx.lineTo(cx - 4.5, cy);
-                ctx.closePath();
-                ctx.fill();
-            }
-
-            // Brilho
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-            ctx.beginPath();
-            ctx.ellipse(cx - 2.5, cy - 3.5, 3.5, 1.6, -0.6, 0, Math.PI * 2);
-            ctx.fill();
-        }
+    const points = snake.map((seg, i) => {
+        const prev = prevSnake[i] || seg;
+        const wrapped = Math.abs(seg.x - prev.x) > 1 || Math.abs(seg.y - prev.y) > 1;
+        const ix = wrapped ? seg.x : prev.x + (seg.x - prev.x) * t;
+        const iy = wrapped ? seg.y : prev.y + (seg.y - prev.y) * t;
+        return { x: (ix + 0.5) * gridSize, y: (iy + 0.5) * gridSize };
     });
+
+    const head = points[0];
+    const angle = Math.atan2(direction.y, direction.x);
+
+    // Língua bifurcada animada a cada 4.5s
+    if (tongueElapsed <= TONGUE_DURATION) {
+        const ext = Math.sin((tongueElapsed / TONGUE_DURATION) * Math.PI);
+        const tongueLen = gridSize * 0.55 * ext;
+        ctx.save();
+        ctx.translate(head.x, head.y);
+        ctx.rotate(angle);
+        ctx.strokeStyle = '#ff2e63';
+        ctx.lineWidth = Math.max(2.2, gridSize * 0.08);
+        ctx.lineCap = 'round';
+        const startX = gridSize * 0.34;
+        const forkX = startX + tongueLen;
+        ctx.beginPath();
+        ctx.moveTo(startX, 0);
+        ctx.lineTo(forkX, 0);
+        ctx.lineTo(forkX + gridSize * 0.16 * ext, -gridSize * 0.13 * ext);
+        ctx.moveTo(forkX, 0);
+        ctx.lineTo(forkX + gridSize * 0.16 * ext, gridSize * 0.13 * ext);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    // Corpo 3D com sombra e degradê
+    for (let i = points.length - 1; i >= 0; i--) {
+        const p = points[i];
+        const ratio = i / Math.max(1, points.length - 1);
+        const radius = gridSize * (0.45 - ratio * 0.13);
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.beginPath();
+        ctx.arc(p.x + 2, p.y + 3, radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        const baseColor = getThemeSegmentColor(theme, i, points.length);
+        const segGrad = ctx.createRadialGradient(
+            p.x - radius * 0.25, p.y - radius * 0.25, radius * 0.1,
+            p.x, p.y, radius
+        );
+        segGrad.addColorStop(0, theme.headHighlight);
+        segGrad.addColorStop(0.35, baseColor);
+        segGrad.addColorStop(1, theme.shadowColor);
+
+        ctx.fillStyle = segGrad;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Olhos na cabeça
+    ctx.save();
+    ctx.translate(head.x, head.y);
+    ctx.rotate(angle);
+    const eyeOffsetX = gridSize * 0.13;
+    const eyeOffsetY = gridSize * 0.19;
+    const eyeRadius = Math.max(3.2, gridSize * 0.11);
+    for (const side of [-1, 1]) {
+        const ey = side * eyeOffsetY;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(eyeOffsetX, ey, eyeRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#111827';
+        ctx.beginPath();
+        ctx.arc(eyeOffsetX + eyeRadius * 0.28, ey, eyeRadius * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.restore();
 }
 
 // ==================== ATUALIZAR JOGO ====================
 function update() {
-    direction = { ...nextDirection };
+    if (dirQueue.length > 0) {
+        direction = dirQueue.shift();
+    }
+    prevSnake = snake.map(p => ({ ...p }));
 
     const head = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
-    const gridCount = canvas.width / gridSize;
     const diff = DIFFICULTY[difficulty];
 
     // Colisão com paredes (normal e difícil)
     if (diff.wallCollision) {
-        if (head.x < 0 || head.x >= gridCount || head.y < 0 || head.y >= gridCount) {
+        if (head.x < 0 || head.x >= GRID_COUNT || head.y < 0 || head.y >= GRID_COUNT) {
             soundManager.playWallHit();
             gameOver();
             return;
         }
     } else {
         // Atravessar paredes (fácil)
-        if (head.x < 0) head.x = gridCount - 1;
-        if (head.x >= gridCount) head.x = 0;
-        if (head.y < 0) head.y = gridCount - 1;
-        if (head.y >= gridCount) head.y = 0;
+        if (head.x < 0) head.x = GRID_COUNT - 1;
+        if (head.x >= GRID_COUNT) head.x = 0;
+        if (head.y < 0) head.y = GRID_COUNT - 1;
+        if (head.y >= GRID_COUNT) head.y = 0;
     }
 
+    const willEat = head.x === food.x && head.y === food.y;
+    const bodyToCheck = willEat ? snake : snake.slice(0, -1);
+
     // Colisão com si mesmo
-    if (snake.some(segment => segment.x === head.x && segment.y === head.y)) {
+    if (bodyToCheck.some(segment => segment.x === head.x && segment.y === head.y)) {
         gameOver();
         return;
     }
 
     snake.unshift(head);
 
-    // Comer comida
-    if (head.x === food.x && head.y === food.y) {
-        score += 10 * level; // Multiplicador por nível
+    if (willEat) {
+        score += 10 * level;
         foodsEaten++;
         document.getElementById('score').textContent = score;
         soundManager.playEat();
@@ -592,7 +720,31 @@ function update() {
         snake.pop();
     }
 
-    draw();
+    while (prevSnake.length < snake.length) {
+        prevSnake.push({ ...prevSnake[prevSnake.length - 1] });
+    }
+}
+
+function renderLoop(now) {
+    const dt = Math.min(0.1, (now - (renderLoop.lastFrame || now)) / 1000);
+    renderLoop.lastFrame = now;
+
+    if (gameRunning && !paused) {
+        const elapsedSinceTick = now - lastTickTime;
+        moveProgress = elapsedSinceTick / speed;
+        if (elapsedSinceTick >= speed) {
+            lastTickTime = now - (elapsedSinceTick % speed);
+            update();
+            moveProgress = (now - lastTickTime) / speed;
+        }
+        tongueElapsed += dt;
+        if (tongueElapsed >= 4.5) {
+            tongueElapsed = 0;
+        }
+    }
+
+    draw(now);
+    requestAnimationFrame(renderLoop);
 }
 
 // ==================== GAME OVER ====================
@@ -600,7 +752,6 @@ function gameOver(manual = false) {
     gameRunning = false;
     setGameButtons(false);
     paused = true;
-    clearInterval(gameLoop);
     clearInterval(gameTimer);
     clearInterval(speedTimer);
     musicManager.pause();
@@ -654,16 +805,10 @@ function startGame() {
 
     gameRunning = true;
     paused = false;
+    lastTickTime = performance.now();
     document.getElementById('gameOver').style.display = 'none';
     document.getElementById('difficultySelector').style.display = 'none';
     setGameButtons(true);
-
-    draw();
-
-    // Loop principal do jogo
-    gameLoop = setInterval(() => {
-        if (gameRunning && !paused) update();
-    }, speed);
 
     // Timer do jogo
     gameTimer = setInterval(() => {
@@ -678,7 +823,6 @@ function startGame() {
         speedTimer = setInterval(() => {
             if (gameRunning && !paused && speed > 60) {
                 speed -= diff.speedIncreaseAmount;
-                restartGameLoop();
                 showToast('⚡', 'Velocidade aumentou!');
             }
         }, diff.speedIncreaseInterval);
@@ -708,17 +852,13 @@ function togglePause() {
     paused = !paused;
 
     if (paused) {
-        clearInterval(gameLoop);
         clearInterval(gameTimer);
         clearInterval(speedTimer);
         musicManager.pause();
         document.getElementById('pauseBtn').textContent = '▶️ Continuar';
         showToast('⏸️', 'Jogo Pausado');
     } else {
-        gameLoop = setInterval(() => {
-            if (gameRunning && !paused) update();
-        }, speed);
-
+        lastTickTime = performance.now();
         gameTimer = setInterval(() => {
             if (gameRunning && !paused) {
                 updateTimer();
@@ -730,7 +870,6 @@ function togglePause() {
             speedTimer = setInterval(() => {
                 if (gameRunning && !paused && speed > 60) {
                     speed -= diff.speedIncreaseAmount;
-                    restartGameLoop();
                     showToast('⚡', 'Velocidade aumentou!');
                 }
             }, diff.speedIncreaseInterval);
@@ -744,12 +883,14 @@ function togglePause() {
 
 // ==================== CONTROLES ====================
 function handleDirection(newDir) {
-    if (!gameRunning) return;
+    if (!gameRunning || paused) return;
 
-    const opposite = { x: -direction.x, y: -direction.y };
+    const lastDir = dirQueue.length > 0 ? dirQueue[dirQueue.length - 1] : direction;
+    if (newDir.x === -lastDir.x && newDir.y === -lastDir.y) return;
+    if (newDir.x === lastDir.x && newDir.y === lastDir.y) return;
 
-    if (newDir.x !== opposite.x || newDir.y !== opposite.y) {
-        nextDirection = newDir;
+    if (dirQueue.length < 2) {
+        dirQueue.push(newDir);
         soundManager.playMove();
     }
 }
@@ -898,7 +1039,19 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
+// Seleção de visual
+const themeBtns = document.querySelectorAll('.theme-btn');
+themeBtns.forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.theme === visualTheme);
+    btn.addEventListener('click', () => {
+        btn.blur();
+        visualTheme = btn.dataset.theme;
+        localStorage.setItem('snake-visual-theme', visualTheme);
+        themeBtns.forEach(b => b.classList.toggle('active', b === btn));
+    });
+});
+
 // Desenhar estado inicial
 setGameButtons(false);
 initGame();
-draw();
+requestAnimationFrame(renderLoop);
