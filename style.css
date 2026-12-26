@@ -695,3 +695,40 @@ body {
 .game-buttons button:hover {
     transform: translateY(-2px);
 }
+
+/* ===== CELULAR EM PÉ: menu enxuto, tabuleiro e botões sempre visíveis ===== */
+@media (max-width: 859px) {
+    body { padding: 8px; }
+    .app { gap: 6px; }
+    .sidebar { padding: 8px 10px; gap: 6px; max-height: none; border-radius: 14px; }
+    .sidebar__header { padding-bottom: 6px; }
+    .icon-btn { width: 32px; height: 32px; }
+    .control-label, .medal-display { display: none; }
+    .diff-btn, .theme-btn { padding: 6px 2px; }
+    .score-item { padding: 3px 4px; }
+    .control-section { gap: 4px; }
+    .control-section:has(.info-panel) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; }
+    .level-progress { grid-column: 1 / -1; grid-row: 2; height: 5px; }
+    #startBtn, .game-buttons button { padding: 9px 6px; font-size: 0.95rem; }
+    .game-area { gap: 10px; padding: 2px; }
+    #gameCanvas { width: min(100%, 100vh - 370px); min-width: 180px; }
+    .controls { grid-template-columns: repeat(3, 60px); grid-template-rows: repeat(2, 54px); }
+    .control-btn { width: 60px; height: 54px; }
+    /* Os botões de pausar só servem durante a partida; as escolhas, só antes dela */
+    .game-buttons:has(#pauseBtn:disabled) { display: none !important; }
+    .sidebar:has(#pauseBtn:not(:disabled)) .control-section:has(.difficulty-selector),
+    .sidebar:has(#pauseBtn:not(:disabled)) #startBtn { display: none; }
+    .sidebar:has(#pauseBtn:not(:disabled)) + .game-area #gameCanvas { width: min(100%, 100vh - 300px); }
+}
+/* ===== CELULAR DEITADO: menu, tabuleiro e botões lado a lado ===== */
+@media (max-height: 500px) and (orientation: landscape) {
+    body { padding: 6px; }
+    .app { flex-direction: row; }
+    .sidebar { width: 230px; padding: 8px 10px; gap: 6px; overflow-y: auto; }
+    .sidebar__hint { display: none; }
+    .control-section:has(.info-panel) { display: flex; }
+    .game-area { container-type: normal; flex-direction: row; justify-content: center; gap: 16px; }
+    #gameCanvas, .sidebar:has(#pauseBtn:not(:disabled)) + .game-area #gameCanvas { width: min(100vh - 20px, 100vw - 460px); }
+    .controls { display: grid; grid-template-columns: repeat(3, 56px); grid-template-rows: repeat(2, 56px); gap: 5px; }
+    .control-btn { width: 56px; height: 56px; }
+}
