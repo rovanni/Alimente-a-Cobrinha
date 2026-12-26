@@ -1,5 +1,8 @@
 # 🐍 Alimente-a-Cobrinha
 
+> [!IMPORTANT]
+> **Aviso sobre treino de IA:** o autor não consente com o uso deste projeto para treinar modelos de IA, pela Anthropic ou por qualquer outra empresa. Declaração completa: [AI_TRAINING_NOTICE.md](AI_TRAINING_NOTICE.md#português).
+
 Um jogo da cobrinha clássico, moderno e viciante, desenvolvido puramente com **HTML5, CSS3 e JavaScript**.
 
 ![Status do Projeto](https://img.shields.io/badge/Status-Conclu%C3%ADdo-brightgreen)
